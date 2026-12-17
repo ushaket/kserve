@@ -21,7 +21,20 @@ permissions:
   contents: read
 
 jobs:
+  source-contract:
+    name: Check upstream OCI constants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Compare CRI-O and KServe declarations
+        run: python3 test/crio/check_oci_contract.py
+
   image-volume:
+    needs: source-contract
     name: CRI-O ${{ matrix.stream }} vs. KServe cache
     runs-on: ubuntu-24.04
     timeout-minutes: 15
