@@ -321,8 +321,16 @@ def _oci_auth_backend_for_registry(registry: str, insecure: bool) -> str:
 
 # ImageVolume mounts the models subtree for both OCI packaging formats.
 _OCI_MODELS_PREFIX = "models/"
-_OCI_RAW_MODEL_ARTIFACT_TYPE = "application/x-mlmodel"
+_OCI_MANIFEST_MEDIA_TYPE = "application/vnd.oci.image.manifest.v1+json"
+_OCI_IMAGE_CONFIG_MEDIA_TYPES = {
+    "",
+    "application/vnd.oci.image.config.v1+json",
+    "application/vnd.docker.container.image.v1+json",
+}
 _OCI_LAYER_TITLE = "org.opencontainers.image.title"
+_OCI_MODELPACK_LAYER_PATH = "org.cncf.model.filepath"
+_OCI_LEGACY_MODELPACK_LAYER_PATH = "org.cnai.model.filepath"
+_OCI_DIGEST_HEX_LENGTHS = {"sha256": 64, "sha384": 96, "sha512": 128}
 
 # OCI image index (a.k.a. manifest list) media types. A pull target whose manifest is an
 # index must be resolved to a per-platform image manifest before pulling, since oras-py
@@ -1796,7 +1804,13 @@ class Storage(object):
             target = _rewrite_with_digest(target, entry["digest"])
             manifest = client.get_manifest(target)
 
-        if manifest.get("artifactType") == _OCI_RAW_MODEL_ARTIFACT_TYPE:
+        # Match CRI-O's OCI artifact detection after resolving the image index.
+        manifest_type = manifest.get("mediaType", _OCI_MANIFEST_MEDIA_TYPE)
+        config_type = manifest.get("config", {}).get("mediaType", "")
+        if manifest_type == _OCI_MANIFEST_MEDIA_TYPE and (
+            manifest.get("artifactType")
+            or config_type not in _OCI_IMAGE_CONFIG_MEDIA_TYPES
+        ):
             Storage._download_oci_model_artifact(
                 client, target, manifest.get("layers", []), Path(out_dir).resolve()
             )
@@ -1863,32 +1877,50 @@ class Storage(object):
         """Stream verified raw OCI files into the directory mounted by the serving pod."""
         files: dict[Path, tuple[str, int]] = {}
         for layer in layers:
-            title = layer.get("annotations", {}).get(_OCI_LAYER_TITLE)
-            if not isinstance(title, str) or not title.startswith(_OCI_MODELS_PREFIX):
+            annotations = layer.get("annotations", {})
+            name = annotations.get(_OCI_LAYER_TITLE)
+            if _OCI_LAYER_TITLE not in annotations:
+                modelpack_path = annotations.get(_OCI_MODELPACK_LAYER_PATH)
+                legacy_path = annotations.get(_OCI_LEGACY_MODELPACK_LAYER_PATH)
+                # CRI-O versions recognize different ModelPack annotation keys.
+                if (
+                    modelpack_path is not None
+                    and legacy_path is not None
+                    and modelpack_path != legacy_path
+                ):
+                    raise RuntimeError(
+                        "Conflicting ModelPack file paths in OCI artifact layer"
+                    )
+                name = annotations.get(_OCI_MODELPACK_LAYER_PATH, legacy_path)
+
+            if not isinstance(name, str) or not name.startswith(_OCI_MODELS_PREFIX):
                 continue
 
-            relative_path = title.removeprefix(_OCI_MODELS_PREFIX)
+            relative_path = name.removeprefix(_OCI_MODELS_PREFIX)
             parts = relative_path.split("/")
             if any(part in ("", ".", "..") for part in parts) or any(
                 char in relative_path for char in ("\\", "\x00")
             ):
-                raise RuntimeError(f"Unsafe OCI artifact path: {title!r}")
+                raise RuntimeError(f"Unsafe OCI artifact path: {name!r}")
             destination = out_dir.joinpath(*parts)
             if destination.resolve() != destination:
-                raise RuntimeError(f"Unsafe OCI artifact path: {title!r}")
+                raise RuntimeError(f"Unsafe OCI artifact path: {name!r}")
             if destination in files:
-                raise RuntimeError(f"Duplicate OCI artifact path: {title!r}")
+                raise RuntimeError(f"Duplicate OCI artifact path: {name!r}")
 
-            digest = layer.get("digest")
+            digest = layer.get("digest", "")
             size = layer.get("size")
+            algorithm, _, digest_hex = (
+                digest.partition(":") if isinstance(digest, str) else ("", "", "")
+            )
             if not (
-                isinstance(digest, str)
-                and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+                len(digest_hex) == _OCI_DIGEST_HEX_LENGTHS.get(algorithm)
+                and re.fullmatch(r"[0-9a-f]+", digest_hex)
                 and isinstance(size, int)
                 and not isinstance(size, bool)
                 and size >= 0
             ):
-                raise RuntimeError(f"Invalid OCI artifact descriptor for {title!r}")
+                raise RuntimeError(f"Invalid OCI artifact descriptor for {name!r}")
             files[destination] = (digest, size)
 
         if not files:
@@ -1902,13 +1934,13 @@ class Storage(object):
                 )
 
         for destination, (digest, size) in files.items():
-            expected_sha256 = digest.removeprefix("sha256:")
+            algorithm, _, expected_digest = digest.partition(":")
             # Preserve verified shards on retries without staging a second copy.
             if destination.is_file() and destination.stat().st_size == size:
                 with destination.open("rb") as existing:
                     if (
-                        hashlib.file_digest(existing, "sha256").hexdigest()
-                        == expected_sha256
+                        hashlib.file_digest(existing, algorithm).hexdigest()
+                        == expected_digest
                     ):
                         continue
 
@@ -1920,7 +1952,7 @@ class Storage(object):
             try:
                 with temp_file, client.get_blob(target, digest, stream=True) as resp:
                     resp.raise_for_status()
-                    hasher = hashlib.sha256()
+                    hasher = hashlib.new(algorithm)
                     received = 0
                     while chunk := resp.raw.read(1024 * 1024):
                         received += len(chunk)
@@ -1930,7 +1962,7 @@ class Storage(object):
                         temp_file.write(chunk)
                     if received != size:
                         raise RuntimeError(f"OCI artifact blob {digest} size mismatch")
-                    if hasher.hexdigest() != expected_sha256:
+                    if hasher.hexdigest() != expected_digest:
                         raise RuntimeError(
                             f"OCI artifact blob {digest} digest mismatch"
                         )

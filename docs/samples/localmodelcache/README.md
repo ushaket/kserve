@@ -172,10 +172,12 @@ spec:
 
 At most one secret is admitted. Combine credentials for multiple registries into a single dockerconfigjson secret. For plain-HTTP registries, set `storageInitializer.ociInsecureRegistry` in `inferenceservice-config` - it is cluster-wide and switches every OCI import to `http://`.
 
-For raw OCI model artifacts with artifact type `application/x-mlmodel`, each model
-file must be a separate blob named by its `org.opencontainers.image.title`
-annotation under `models/`, for example `models/model.safetensors`. The download
-Job writes the files into the cache with that prefix removed.
+For OCI artifacts that store each model file as a blob, the download Job uses
+the same `models/` subtree as the ImageVolume mount. Each blob's filename comes
+from `org.opencontainers.image.title` or, if the title is absent, from the current
+`org.cncf.model.filepath` or legacy `org.cnai.model.filepath` ModelPack annotation.
+For example, `models/model.safetensors` is exposed as `model.safetensors` in both
+paths. Use a filename annotation that the target CRI-O version supports.
 
 To use the same artifact with ImageVolume on a cache miss, set the same
 `oci+native://` URI in the cache's `sourceModelUri` and the LLMInferenceService's

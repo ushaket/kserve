@@ -515,8 +515,15 @@ def test_oci_non_tar_layer_skipped(tmp_path):
     out = str(tmp_path / "out")
     manifest = {
         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {"mediaType": "application/vnd.oci.image.config.v1+json"},
         "layers": [
-            {"digest": "sha256:attest", "mediaType": _ATTESTATION_LAYER},
+            {
+                "digest": "sha256:attest",
+                "mediaType": _ATTESTATION_LAYER,
+                "annotations": {
+                    "org.opencontainers.image.title": "models/attestation.json"
+                },
+            },
             {"digest": "sha256:layer0", "mediaType": _GZIP_LAYER},
         ],
     }
@@ -588,6 +595,68 @@ def test_oci_raw_model_blobs_download_as_model_files(raw_oci_client, tmp_path):
         mock.call(ref, weights_layer["digest"], stream=True),
         mock.call(ref, config_layer["digest"], stream=True),
     ]
+
+
+@pytest.mark.parametrize(
+    ("manifest_fields", "annotations", "name", "algorithm"),
+    [
+        (
+            {
+                "artifactType": "application/vnd.example.model",
+                "config": {"mediaType": "application/vnd.oci.image.config.v1+json"},
+            },
+            {
+                "org.opencontainers.image.title": "models/title.safetensors",
+                "org.cncf.model.filepath": "models/modelpack.safetensors",
+                "org.cnai.model.filepath": "models/legacy.safetensors",
+            },
+            "title.safetensors",
+            "sha256",
+        ),
+        (
+            {"config": {"mediaType": "application/vnd.cncf.model.config.v1+json"}},
+            {"org.cncf.model.filepath": "models/modelpack.safetensors"},
+            "modelpack.safetensors",
+            "sha384",
+        ),
+        (
+            {"artifactType": "application/vnd.example.model"},
+            {"org.cnai.model.filepath": "models/legacy.safetensors"},
+            "legacy.safetensors",
+            "sha512",
+        ),
+    ],
+)
+def test_oci_artifact_uses_crio_model_paths(
+    raw_oci_client, tmp_path, manifest_fields, annotations, name, algorithm
+):
+    content = b"model bytes"
+    layer = _raw_model_layer("models/unused", content)
+    layer["digest"] = f"{algorithm}:{hashlib.new(algorithm, content).hexdigest()}"
+    layer["annotations"] = annotations
+    manifest = raw_oci_client.get_manifest.return_value
+    manifest.pop("artifactType")
+    manifest.update(manifest_fields, layers=[layer])
+    raw_oci_client.get_blob.return_value = _FakeBlobResponse(content)
+
+    Storage._download_oci("oci://registry.io/mymodel:v1", str(tmp_path / "out"))
+
+    assert sorted((tmp_path / "out").iterdir()) == [tmp_path / "out" / name]
+    assert (tmp_path / "out" / name).read_bytes() == content
+
+
+def test_oci_artifact_rejects_conflicting_modelpack_names(raw_oci_client, tmp_path):
+    layer = _raw_model_layer("models/unused", b"model bytes")
+    layer["annotations"] = {
+        "org.cncf.model.filepath": "models/modelpack.safetensors",
+        "org.cnai.model.filepath": "models/legacy.safetensors",
+    }
+    raw_oci_client.get_manifest.return_value["layers"] = [layer]
+
+    with pytest.raises(RuntimeError, match="Conflicting ModelPack file paths"):
+        Storage._download_oci("oci://registry.io/mymodel:v1", str(tmp_path / "out"))
+
+    raw_oci_client.get_blob.assert_not_called()
 
 
 def test_oci_raw_model_reuses_verified_files_on_retry(raw_oci_client, tmp_path):
