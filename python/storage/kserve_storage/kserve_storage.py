@@ -18,6 +18,7 @@ import fnmatch
 from functools import partial
 import glob
 import gzip
+import hashlib
 import ipaddress
 from itertools import chain
 import json
@@ -318,8 +319,10 @@ def _oci_auth_backend_for_registry(registry: str, insecure: bool) -> str:
     return "token"
 
 
-# Prefix identifying the modelcar layout's model subtree within an OCI layer tar.
+# ImageVolume mounts the models subtree for both OCI packaging formats.
 _OCI_MODELS_PREFIX = "models/"
+_OCI_RAW_MODEL_ARTIFACT_TYPE = "application/x-mlmodel"
+_OCI_LAYER_TITLE = "org.opencontainers.image.title"
 
 # OCI image index (a.k.a. manifest list) media types. A pull target whose manifest is an
 # index must be resolved to a per-platform image manifest before pulling, since oras-py
@@ -1703,9 +1706,8 @@ class Storage(object):
     @staticmethod
     def _download_oci(uri: str, out_dir: str) -> str:
         """
-        Pull an OCI container image (e.g. a modelcar) and stage its /models/
-        contents at out_dir. Designed for oci+fetch://; the Go webhook normalizes
-        the scheme to oci:// before passing it as the storage URI to this handler.
+        Stage /models/ from a ModelCar image or a raw OCI model artifact.
+        KServe passes an oci:// URI to this handler after normalizing the mode.
 
         - Multi-arch image index -> resolve to the platform manifest matching the
           init container's architecture (linux/<GOARCH>). Without this, modelcars
@@ -1794,6 +1796,12 @@ class Storage(object):
             target = _rewrite_with_digest(target, entry["digest"])
             manifest = client.get_manifest(target)
 
+        if manifest.get("artifactType") == _OCI_RAW_MODEL_ARTIFACT_TYPE:
+            Storage._download_oci_model_artifact(
+                client, target, manifest.get("layers", []), Path(out_dir).resolve()
+            )
+            return out_dir
+
         os.makedirs(out_dir, exist_ok=True)
         extracted_any = False
         seen_top_level: set = set()
@@ -1847,6 +1855,89 @@ class Storage(object):
                 % (uri, sorted(seen_top_level)[:10])
             )
         return out_dir
+
+    @staticmethod
+    def _download_oci_model_artifact(
+        client: "oras.client.OrasClient", target: str, layers: list[dict], out_dir: Path
+    ) -> None:
+        """Stream verified raw OCI files into the directory mounted by the serving pod."""
+        files: dict[Path, tuple[str, int]] = {}
+        for layer in layers:
+            title = layer.get("annotations", {}).get(_OCI_LAYER_TITLE)
+            if not isinstance(title, str) or not title.startswith(_OCI_MODELS_PREFIX):
+                continue
+
+            relative_path = title.removeprefix(_OCI_MODELS_PREFIX)
+            parts = relative_path.split("/")
+            if any(part in ("", ".", "..") for part in parts) or any(
+                char in relative_path for char in ("\\", "\x00")
+            ):
+                raise RuntimeError(f"Unsafe OCI artifact path: {title!r}")
+            destination = out_dir.joinpath(*parts)
+            if destination.resolve() != destination:
+                raise RuntimeError(f"Unsafe OCI artifact path: {title!r}")
+            if destination in files:
+                raise RuntimeError(f"Duplicate OCI artifact path: {title!r}")
+
+            digest = layer.get("digest")
+            size = layer.get("size")
+            if not (
+                isinstance(digest, str)
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+                and isinstance(size, int)
+                and not isinstance(size, bool)
+                and size >= 0
+            ):
+                raise RuntimeError(f"Invalid OCI artifact descriptor for {title!r}")
+            files[destination] = (digest, size)
+
+        if not files:
+            raise RuntimeError(
+                f"OCI model artifact at {target} has no files under /models/"
+            )
+        for destination in files:
+            if any(parent in files for parent in destination.parents):
+                raise RuntimeError(
+                    f"Conflicting OCI artifact paths at {destination.relative_to(out_dir)}"
+                )
+
+        for destination, (digest, size) in files.items():
+            expected_sha256 = digest.removeprefix("sha256:")
+            # Preserve verified shards on retries without staging a second copy.
+            if destination.is_file() and destination.stat().st_size == size:
+                with destination.open("rb") as existing:
+                    if (
+                        hashlib.file_digest(existing, "sha256").hexdigest()
+                        == expected_sha256
+                    ):
+                        continue
+
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            temp_file = tempfile.NamedTemporaryFile(
+                dir=destination.parent, prefix=".kserve-oci-", delete=False
+            )
+            temp_path = Path(temp_file.name)
+            try:
+                with temp_file, client.get_blob(target, digest, stream=True) as resp:
+                    resp.raise_for_status()
+                    hasher = hashlib.sha256()
+                    received = 0
+                    while chunk := resp.raw.read(1024 * 1024):
+                        received += len(chunk)
+                        if received > size:
+                            break
+                        hasher.update(chunk)
+                        temp_file.write(chunk)
+                    if received != size:
+                        raise RuntimeError(f"OCI artifact blob {digest} size mismatch")
+                    if hasher.hexdigest() != expected_sha256:
+                        raise RuntimeError(
+                            f"OCI artifact blob {digest} digest mismatch"
+                        )
+                temp_path.chmod(0o644)
+                temp_path.replace(destination)
+            finally:
+                temp_path.unlink(missing_ok=True)
 
     @staticmethod
     def _download_git_repo(uri: str, out_dir: str) -> str:

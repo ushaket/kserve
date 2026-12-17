@@ -172,6 +172,16 @@ spec:
 
 At most one secret is admitted. Combine credentials for multiple registries into a single dockerconfigjson secret. For plain-HTTP registries, set `storageInitializer.ociInsecureRegistry` in `inferenceservice-config` - it is cluster-wide and switches every OCI import to `http://`.
 
+For raw OCI model artifacts with artifact type `application/x-mlmodel`, each model
+file must be a separate blob named by its `org.opencontainers.image.title`
+annotation under `models/`, for example `models/model.safetensors`. The download
+Job writes the files into the cache with that prefix removed.
+
+To use the same artifact with ImageVolume on a cache miss, set the same
+`oci+native://` URI in the cache's `sourceModelUri` and the LLMInferenceService's
+`spec.model.uri`. The container runtime must support mounting the artifact
+through ImageVolume.
+
 ### Method 4: Inline Parameters
 
 Provide storage parameters inline for additional configuration.

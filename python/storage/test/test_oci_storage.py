@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -536,6 +537,137 @@ def test_oci_non_tar_layer_skipped(tmp_path):
     # before any blob fetch.
     assert client.get_blob.call_count == 1
     assert client.get_blob.call_args.args[1] == "sha256:layer0"
+
+
+def _raw_model_layer(title, data):
+    return {
+        "mediaType": "application/octet-stream",
+        "digest": f"sha256:{hashlib.sha256(data).hexdigest()}",
+        "size": len(data),
+        "annotations": {"org.opencontainers.image.title": title},
+    }
+
+
+@pytest.fixture
+def raw_oci_client(monkeypatch, tmp_path):
+    monkeypatch.setenv(_OCI_DOCKER_CONFIG_PATH_ENV, str(tmp_path / "missing-config"))
+    client = mock.Mock()
+    client.get_manifest.return_value = {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "artifactType": "application/x-mlmodel",
+        "layers": [],
+    }
+    monkeypatch.setattr("oras.client.OrasClient", lambda **kwargs: client)
+    return client
+
+
+def test_oci_raw_model_blobs_download_as_model_files(raw_oci_client, tmp_path):
+    ref = "registry.io/mymodel@sha256:" + "1" * 64
+    out = tmp_path / "out"
+    weights = b"fake weights"
+    config = b'{"model_type": "llama"}'
+    documentation = _raw_model_layer("README.md", b"outside the model subtree")
+    weights_layer = _raw_model_layer("models/model.safetensors", weights)
+    config_layer = _raw_model_layer("models/tokenizer/config.json", config)
+    raw_oci_client.get_manifest.return_value["layers"] = [
+        documentation,
+        weights_layer,
+        config_layer,
+    ]
+    raw_oci_client.get_blob.side_effect = [
+        _FakeBlobResponse(weights),
+        _FakeBlobResponse(config),
+    ]
+
+    assert Storage.download(f"oci://{ref}", str(out)) == str(out)
+
+    assert (out / "model.safetensors").read_bytes() == weights
+    assert (out / "tokenizer" / "config.json").read_bytes() == config
+    assert sorted(p.name for p in out.iterdir()) == ["model.safetensors", "tokenizer"]
+    assert raw_oci_client.get_blob.call_args_list == [
+        mock.call(ref, weights_layer["digest"], stream=True),
+        mock.call(ref, config_layer["digest"], stream=True),
+    ]
+
+
+def test_oci_raw_model_reuses_verified_files_on_retry(raw_oci_client, tmp_path):
+    weights = b"already downloaded"
+    config = b"missing config"
+    (tmp_path / "model.safetensors").write_bytes(weights)
+    config_layer = _raw_model_layer("models/config.json", config)
+    raw_oci_client.get_manifest.return_value["layers"] = [
+        _raw_model_layer("models/model.safetensors", weights),
+        config_layer,
+    ]
+    raw_oci_client.get_blob.return_value = _FakeBlobResponse(config)
+
+    Storage._download_oci("oci://registry.io/mymodel:v1", str(tmp_path))
+
+    assert (tmp_path / "config.json").read_bytes() == config
+    raw_oci_client.get_blob.assert_called_once_with(
+        "registry.io/mymodel:v1", config_layer["digest"], stream=True
+    )
+
+
+@pytest.mark.parametrize(
+    ("titles", "error"),
+    [
+        (["models/config.json", "models/../escape"], "Unsafe OCI artifact path"),
+        (["models//escape"], "Unsafe OCI artifact path"),
+        (["models/model", "models/model"], "Duplicate OCI artifact path"),
+        (
+            ["models/model", "models/model/config.json"],
+            "Conflicting OCI artifact paths",
+        ),
+        (["README.md"], "no files under /models/"),
+    ],
+)
+def test_oci_raw_model_rejects_invalid_layout(raw_oci_client, tmp_path, titles, error):
+    raw_oci_client.get_manifest.return_value["layers"] = [
+        _raw_model_layer(title, b"contents") for title in titles
+    ]
+
+    with pytest.raises(RuntimeError, match=error):
+        Storage._download_oci("oci://registry.io/mymodel:v1", str(tmp_path / "out"))
+
+    raw_oci_client.get_blob.assert_not_called()
+    assert not (tmp_path / "escape").exists()
+
+
+def test_oci_raw_model_rejects_symlink_destination(raw_oci_client, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "nested").symlink_to(tmp_path, target_is_directory=True)
+    raw_oci_client.get_manifest.return_value["layers"] = [
+        _raw_model_layer("models/nested/escape", b"contents"),
+    ]
+
+    with pytest.raises(RuntimeError, match="Unsafe OCI artifact path"):
+        Storage._download_oci("oci://registry.io/mymodel:v1", str(out))
+
+    raw_oci_client.get_blob.assert_not_called()
+    assert not (tmp_path / "escape").exists()
+
+
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [(b"short", "size mismatch"), (b"has wrong data", "digest mismatch")],
+)
+def test_oci_raw_model_rejects_corrupt_blob(raw_oci_client, tmp_path, content, error):
+    out = tmp_path / "out"
+    out.mkdir()
+    destination = out / "model.safetensors"
+    destination.write_bytes(b"previous")
+    raw_oci_client.get_manifest.return_value["layers"] = [
+        _raw_model_layer("models/model.safetensors", b"correct tensor"),
+    ]
+    raw_oci_client.get_blob.return_value = _FakeBlobResponse(content)
+
+    with pytest.raises(RuntimeError, match=error):
+        Storage._download_oci("oci://registry.io/mymodel:v1", str(out))
+
+    assert destination.read_bytes() == b"previous"
+    assert list(out.iterdir()) == [destination]
 
 
 def test_oci_multi_arch_index_resolves_to_platform(tmp_path):
