@@ -88,17 +88,17 @@ func extractAndStripStorageInitializer(podSpec *corev1.PodSpec) *corev1.Containe
 //
 //	An error if the configuration fails, otherwise nil.
 func (r *LLMISVCReconciler) attachModelArtifacts(ctx context.Context, serviceAccount *corev1.ServiceAccount, llmSvc *v1alpha2.LLMInferenceService, curr corev1.PodSpec, podSpec *corev1.PodSpec, config *Config, containerName string, modelPath string, attachLoRA bool) error {
-	var additionalModelcars []v1alpha2.ModelcarSource
-	if containerName == mainContainerName {
-		additionalModelcars = llmSvc.Spec.AdditionalModelcars
+	storageURIs := llmSvc.Spec.StorageURIs
+	if len(storageURIs) > 0 && kserveTypes.ResolveOciModelMode(config.StorageConfig) != kserveTypes.OciModelModeModelcar {
+		return errors.New("spec.storageUris requires OCI ModelCar mode")
 	}
 	if handled, err := r.attachPlatformModelArtifacts(ctx, serviceAccount, llmSvc, podSpec, config); handled {
-		if err == nil && len(additionalModelcars) > 0 {
-			return errors.New("additional ModelCars cannot be used with platform-managed model storage")
+		if err == nil && len(storageURIs) > 0 {
+			return errors.New("spec.storageUris cannot be used with platform-managed model storage")
 		}
 		return err
 	}
-	modelUri := llmSvc.Spec.Model.URI.String()
+	modelUri := llmSvc.Spec.ModelURI()
 	schema, _, sepFound := strings.Cut(modelUri, "://")
 
 	if !sepFound {
@@ -110,8 +110,8 @@ func (r *LLMISVCReconciler) attachModelArtifacts(ctx context.Context, serviceAcc
 		llmSvc.Spec.StorageInitializer.Enabled != nil &&
 		!*llmSvc.Spec.StorageInitializer.Enabled
 	if storageInitializerDisabled {
-		if len(additionalModelcars) > 0 {
-			return errors.New("additional ModelCars require storage initialization")
+		if len(storageURIs) > 0 {
+			return errors.New("spec.storageUris requires storage initialization")
 		}
 		return nil
 	}
@@ -239,20 +239,20 @@ func (r *LLMISVCReconciler) attachModelArtifacts(ctx context.Context, serviceAcc
 		}
 	}
 
-	return attachAdditionalModelcars(additionalModelcars, podSpec, config.StorageConfig, containerName, modelPath)
-}
-
-func attachAdditionalModelcars(modelcars []v1alpha2.ModelcarSource, podSpec *corev1.PodSpec, storageConfig *kserveTypes.StorageInitializerConfig, containerName, modelPath string) error {
-	if len(modelcars) == 0 {
+	if containerName != mainContainerName || len(storageURIs) < 2 {
 		return nil
 	}
-	if kserveTypes.ResolveOciModelMode(storageConfig) != kserveTypes.OciModelModeModelcar {
-		return errors.New("additional ModelCars require OCI ModelCar mode")
-	}
-	if len(modelcars) >= utils.MaxOCISourcesPerPod {
-		return fmt.Errorf("at most %d additional ModelCars are supported", utils.MaxOCISourcesPerPod-1)
-	}
 
+	modelcars := make([]v1alpha2.StorageURI, 0, len(storageURIs)-1)
+	for _, source := range storageURIs {
+		if source.MountPath != "" && source.MountPath != constants.DefaultModelLocalMountPath {
+			modelcars = append(modelcars, source)
+		}
+	}
+	return attachAdditionalModelcars(modelcars, podSpec, config.StorageConfig, containerName, modelPath)
+}
+
+func attachAdditionalModelcars(modelcars []v1alpha2.StorageURI, podSpec *corev1.PodSpec, storageConfig *kserveTypes.StorageInitializerConfig, containerName, modelPath string) error {
 	mountPaths := make([]string, 1, len(modelcars)+1)
 	mountPaths[0] = modelPath
 	for _, modelcar := range modelcars {

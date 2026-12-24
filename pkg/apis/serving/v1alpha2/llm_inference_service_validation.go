@@ -710,7 +710,7 @@ func (l *LLMInferenceServiceValidator) validateModelExpress(llmSvc *LLMInference
 			loraURIs = append(loraURIs, a.URI.String())
 		}
 	}
-	return kservevalidation.ValidateModelExpress(llmSvc.GetAnnotations(), llmSvc.Spec.Model.URI.String(), loraURIs)
+	return kservevalidation.ValidateModelExpress(llmSvc.GetAnnotations(), llmSvc.Spec.ModelURI(), loraURIs)
 }
 
 // validateKVCacheOffloading validates KVCacheOffloading secondary tier specs.
@@ -818,7 +818,7 @@ func (l *LLMInferenceServiceValidator) validateConfidential(llmSvc *LLMInference
 	return kservevalidation.ValidateConfidentialSpec(
 		confidential.Enabled,
 		resourceId,
-		llmSvc.Spec.Model.URI.String(),
+		llmSvc.Spec.ModelURI(),
 		field.NewPath("spec", "model"),
 	)
 }

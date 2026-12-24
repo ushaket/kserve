@@ -9371,22 +9371,6 @@ spec:
             type: object
           spec:
             properties:
-              additionalModelcars:
-                items:
-                  properties:
-                    mountPath:
-                      pattern: ^/
-                      type: string
-                    uri:
-                      pattern: ^oci://[^[:space:]]+$
-                      type: string
-                  required:
-                  - mountPath
-                  - uri
-                  type: object
-                maxItems: 9
-                type: array
-                x-kubernetes-list-type: atomic
               annotations:
                 additionalProperties:
                   type: string
@@ -9578,8 +9562,6 @@ spec:
                     type: string
                   uri:
                     type: string
-                required:
-                - uri
                 type: object
               parallelism:
                 properties:
@@ -27321,6 +27303,24 @@ spec:
                   enabled:
                     type: boolean
                 type: object
+              storageUris:
+                items:
+                  properties:
+                    mountPath:
+                      default: /mnt/models
+                      maxLength: 255
+                      pattern: ^/.*
+                      type: string
+                    uri:
+                      pattern: ^oci://[^[:space:]]+$
+                      type: string
+                  required:
+                  - uri
+                  type: object
+                maxItems: 10
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
               template:
                 properties:
                   activeDeadlineSeconds:
@@ -35098,6 +35098,16 @@ spec:
                 type: object
             type: object
             x-kubernetes-validations:
+            - message: spec.model.uri or spec.storageUris is required when spec.model
+                is specified
+              rule: '!has(self.model) || has(self.model.uri) || has(self.storageUris)'
+            - message: spec.model.uri and spec.storageUris are mutually exclusive
+              rule: '!has(self.storageUris) || !has(self.model) || !has(self.model.uri)
+                || size(self.model.uri) == 0'
+            - message: spec.storageUris must contain exactly one base model mounted
+                at /mnt/models
+              rule: '!has(self.storageUris) || self.storageUris.filter(source, !has(source.mountPath)
+                || source.mountPath == ''/mnt/models'').size() == 1'
             - message: replicas and scaling are mutually exclusive; use scaling for
                 autoscaled deployments or replicas for static deployments
               rule: '!(has(self.replicas) && has(self.scaling))'
@@ -35158,22 +35168,6 @@ spec:
             type: object
           spec:
             properties:
-              additionalModelcars:
-                items:
-                  properties:
-                    mountPath:
-                      pattern: ^/
-                      type: string
-                    uri:
-                      pattern: ^oci://[^[:space:]]+$
-                      type: string
-                  required:
-                  - mountPath
-                  - uri
-                  type: object
-                maxItems: 9
-                type: array
-                x-kubernetes-list-type: atomic
               annotations:
                 additionalProperties:
                   type: string
@@ -35359,8 +35353,6 @@ spec:
                     type: string
                   uri:
                     type: string
-                required:
-                - uri
                 type: object
               parallelism:
                 properties:
@@ -53133,6 +53125,24 @@ spec:
                   enabled:
                     type: boolean
                 type: object
+              storageUris:
+                items:
+                  properties:
+                    mountPath:
+                      default: /mnt/models
+                      maxLength: 255
+                      pattern: ^/.*
+                      type: string
+                    uri:
+                      pattern: ^oci://[^[:space:]]+$
+                      type: string
+                  required:
+                  - uri
+                  type: object
+                maxItems: 10
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
               template:
                 properties:
                   activeDeadlineSeconds:
@@ -60910,6 +60920,16 @@ spec:
                 type: object
             type: object
             x-kubernetes-validations:
+            - message: spec.model.uri or spec.storageUris is required when spec.model
+                is specified
+              rule: '!has(self.model) || has(self.model.uri) || has(self.storageUris)'
+            - message: spec.model.uri and spec.storageUris are mutually exclusive
+              rule: '!has(self.storageUris) || !has(self.model) || !has(self.model.uri)
+                || size(self.model.uri) == 0'
+            - message: spec.storageUris must contain exactly one base model mounted
+                at /mnt/models
+              rule: '!has(self.storageUris) || self.storageUris.filter(source, !has(source.mountPath)
+                || source.mountPath == ''/mnt/models'').size() == 1'
             - message: replicas and scaling are mutually exclusive; use scaling for
                 autoscaled deployments or replicas for static deployments
               rule: '!(has(self.replicas) && has(self.scaling))'
@@ -61023,22 +61043,6 @@ spec:
             type: object
           spec:
             properties:
-              additionalModelcars:
-                items:
-                  properties:
-                    mountPath:
-                      pattern: ^/
-                      type: string
-                    uri:
-                      pattern: ^oci://[^[:space:]]+$
-                      type: string
-                  required:
-                  - mountPath
-                  - uri
-                  type: object
-                maxItems: 9
-                type: array
-                x-kubernetes-list-type: atomic
               annotations:
                 additionalProperties:
                   type: string
@@ -61230,8 +61234,6 @@ spec:
                     type: string
                   uri:
                     type: string
-                required:
-                - uri
                 type: object
               parallelism:
                 properties:
@@ -79669,6 +79671,24 @@ spec:
                   enabled:
                     type: boolean
                 type: object
+              storageUris:
+                items:
+                  properties:
+                    mountPath:
+                      default: /mnt/models
+                      maxLength: 255
+                      pattern: ^/.*
+                      type: string
+                    uri:
+                      pattern: ^oci://[^[:space:]]+$
+                      type: string
+                  required:
+                  - uri
+                  type: object
+                maxItems: 10
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
               template:
                 properties:
                   activeDeadlineSeconds:
@@ -87480,6 +87500,16 @@ spec:
                 type: object
             type: object
             x-kubernetes-validations:
+            - message: spec.model.uri or spec.storageUris is required when spec.model
+                is specified
+              rule: '!has(self.model) || has(self.model.uri) || has(self.storageUris)'
+            - message: spec.model.uri and spec.storageUris are mutually exclusive
+              rule: '!has(self.storageUris) || !has(self.model) || !has(self.model.uri)
+                || size(self.model.uri) == 0'
+            - message: spec.storageUris must contain exactly one base model mounted
+                at /mnt/models
+              rule: '!has(self.storageUris) || self.storageUris.filter(source, !has(source.mountPath)
+                || source.mountPath == ''/mnt/models'').size() == 1'
             - message: replicas and scaling are mutually exclusive; use scaling for
                 autoscaled deployments or replicas for static deployments
               rule: '!(has(self.replicas) && has(self.scaling))'
@@ -87693,22 +87723,6 @@ spec:
             type: object
           spec:
             properties:
-              additionalModelcars:
-                items:
-                  properties:
-                    mountPath:
-                      pattern: ^/
-                      type: string
-                    uri:
-                      pattern: ^oci://[^[:space:]]+$
-                      type: string
-                  required:
-                  - mountPath
-                  - uri
-                  type: object
-                maxItems: 9
-                type: array
-                x-kubernetes-list-type: atomic
               annotations:
                 additionalProperties:
                   type: string
@@ -87894,8 +87908,6 @@ spec:
                     type: string
                   uri:
                     type: string
-                required:
-                - uri
                 type: object
               parallelism:
                 properties:
@@ -106376,6 +106388,24 @@ spec:
                   enabled:
                     type: boolean
                 type: object
+              storageUris:
+                items:
+                  properties:
+                    mountPath:
+                      default: /mnt/models
+                      maxLength: 255
+                      pattern: ^/.*
+                      type: string
+                    uri:
+                      pattern: ^oci://[^[:space:]]+$
+                      type: string
+                  required:
+                  - uri
+                  type: object
+                maxItems: 10
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
               template:
                 properties:
                   activeDeadlineSeconds:
@@ -114187,6 +114217,16 @@ spec:
                 type: object
             type: object
             x-kubernetes-validations:
+            - message: spec.model.uri or spec.storageUris is required when spec.model
+                is specified
+              rule: '!has(self.model) || has(self.model.uri) || has(self.storageUris)'
+            - message: spec.model.uri and spec.storageUris are mutually exclusive
+              rule: '!has(self.storageUris) || !has(self.model) || !has(self.model.uri)
+                || size(self.model.uri) == 0'
+            - message: spec.storageUris must contain exactly one base model mounted
+                at /mnt/models
+              rule: '!has(self.storageUris) || self.storageUris.filter(source, !has(source.mountPath)
+                || source.mountPath == ''/mnt/models'').size() == 1'
             - message: replicas and scaling are mutually exclusive; use scaling for
                 autoscaled deployments or replicas for static deployments
               rule: '!(has(self.replicas) && has(self.scaling))'

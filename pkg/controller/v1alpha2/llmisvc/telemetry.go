@@ -117,7 +117,7 @@ func collectInfoMetrics(items []v1alpha2.LLMInferenceService) []prometheus.Metri
 			isvc.Name,
 			accelerator,
 			resolveModelName(isvc),
-			isvc.Spec.Model.URI.String(),
+			isvc.Spec.ModelURI(),
 		))
 	}
 	return out

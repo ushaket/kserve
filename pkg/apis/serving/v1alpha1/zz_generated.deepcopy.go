@@ -1588,9 +1588,9 @@ func (in *LLMInferenceServiceSpec) DeepCopyInto(out *LLMInferenceServiceSpec) {
 		*out = new(StorageInitializerSpec)
 		(*in).DeepCopyInto(*out)
 	}
-	if in.AdditionalModelcars != nil {
-		in, out := &in.AdditionalModelcars, &out.AdditionalModelcars
-		*out = make([]v1alpha2.ModelcarSource, len(*in))
+	if in.StorageURIs != nil {
+		in, out := &in.StorageURIs, &out.StorageURIs
+		*out = make([]v1alpha2.StorageURI, len(*in))
 		copy(*out, *in)
 	}
 	in.WorkloadSpec.DeepCopyInto(&out.WorkloadSpec)

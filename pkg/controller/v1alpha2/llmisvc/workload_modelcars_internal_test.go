@@ -29,26 +29,29 @@ import (
 	"github.com/kserve/kserve/pkg/utils"
 )
 
-func TestAttachAdditionalModelcars(t *testing.T) {
+func TestAttachModelStorageURIs(t *testing.T) {
 	t.Parallel()
+
+	const base = `{"uri":"oci://registry.example.com/base:v1","mountPath":"/mnt/models"}`
 
 	for _, tc := range []struct {
 		name      string
-		extra     string
+		spec      string
 		mode      string
 		wantError string
+		twoModels bool
 	}{
-		{name: "base only", extra: "[]", mode: kserveTypes.OciModelModeModelcar},
-		{name: "base and speculator", extra: `[{"uri":"oci://registry.example.com/draft:v1","mountPath":"/mnt/models-spec/draft"}]`, mode: kserveTypes.OciModelModeModelcar},
-		{name: "shared parent", extra: `[{"uri":"oci://registry.example.com/draft:v1","mountPath":"/mnt/draft"}]`, mode: kserveTypes.OciModelModeModelcar, wantError: "share parent"},
-		{name: "shadows base weights", extra: `[{"uri":"oci://registry.example.com/draft:v1","mountPath":"/mnt/models/draft"}]`, mode: kserveTypes.OciModelModeModelcar, wantError: "overlaps"},
-		{name: "shadows draft image weights", extra: `[{"uri":"oci://registry.example.com/draft:v1","mountPath":"/models/draft"}]`, mode: kserveTypes.OciModelModeModelcar, wantError: "shadows the ModelCar image weights"},
-		{name: "native cluster mode", extra: `[{"uri":"oci://registry.example.com/draft:v1","mountPath":"/mnt/models-spec/draft"}]`, mode: kserveTypes.OciModelModeNative, wantError: "require OCI ModelCar mode"},
+		{name: "legacy base", spec: `"model":{"uri":"oci://registry.example.com/base:v1"}`, mode: kserveTypes.OciModelModeModelcar},
+		{name: "base and speculator", spec: `"storageUris":[{"uri":"oci://registry.example.com/draft:v1","mountPath":"/mnt/models-spec/draft"},` + base + `]`, mode: kserveTypes.OciModelModeModelcar, twoModels: true},
+		{name: "shared parent", spec: `"storageUris":[` + base + `,{"uri":"oci://registry.example.com/draft:v1","mountPath":"/mnt/draft"}]`, mode: kserveTypes.OciModelModeModelcar, wantError: "share parent"},
+		{name: "shadows base weights", spec: `"storageUris":[` + base + `,{"uri":"oci://registry.example.com/draft:v1","mountPath":"/mnt/models/draft"}]`, mode: kserveTypes.OciModelModeModelcar, wantError: "overlaps"},
+		{name: "shadows draft image weights", spec: `"storageUris":[` + base + `,{"uri":"oci://registry.example.com/draft:v1","mountPath":"/models/draft"}]`, mode: kserveTypes.OciModelModeModelcar, wantError: "shadows the ModelCar image weights"},
+		{name: "native cluster mode", spec: `"storageUris":[` + base + `,{"uri":"oci://registry.example.com/draft:v1","mountPath":"/mnt/models-spec/draft"}]`, mode: kserveTypes.OciModelModeNative, wantError: "requires OCI ModelCar mode"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var svc v1alpha2.LLMInferenceService
-			require.NoError(t, json.Unmarshal([]byte(`{"spec":{"model":{"uri":"oci://registry.example.com/base:v1"},"additionalModelcars":`+tc.extra+`}}`), &svc))
+			require.NoError(t, json.Unmarshal([]byte(`{"spec":{`+tc.spec+`}}`), &svc))
 			pod := &corev1.PodSpec{Containers: []corev1.Container{{Name: mainContainerName}}}
 			cfg := &Config{StorageConfig: &kserveTypes.StorageInitializerConfig{OciModelMode: tc.mode}}
 
@@ -61,7 +64,7 @@ func TestAttachAdditionalModelcars(t *testing.T) {
 			baseSidecar, _, baseVolume := utils.ModelcarNames(0)
 			require.Equal(t, "registry.example.com/base:v1", utils.GetContainerWithName(pod, baseSidecar).Image)
 			require.Contains(t, pod.Containers[0].VolumeMounts, corev1.VolumeMount{Name: baseVolume, MountPath: "/mnt"})
-			if tc.extra == "[]" {
+			if !tc.twoModels {
 				require.Len(t, pod.Volumes, 1)
 				return
 			}
@@ -81,4 +84,27 @@ func TestAttachAdditionalModelcars(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStorageURIBaseIsAvailableToConfigTemplates(t *testing.T) {
+	t.Parallel()
+
+	service := &v1alpha2.LLMInferenceService{
+		Spec: v1alpha2.LLMInferenceServiceSpec{
+			StorageURIs: []v1alpha2.StorageURI{
+				{URI: "oci://registry.example.com/draft:v1", MountPath: "/mnt/models-spec/draft"},
+				{URI: "oci://registry.example.com/base:v1"},
+			},
+		},
+	}
+	preset := &v1alpha2.LLMInferenceServiceConfig{Spec: *service.Spec.DeepCopy()}
+	preset.Spec.Template = &corev1.PodSpec{
+		Containers: []corev1.Container{{Name: mainContainerName, Args: []string{"{{ .Spec.Model.URI.Host }}{{ .Spec.Model.URI.Path }}"}}},
+	}
+
+	rendered, err := ReplaceVariables(service, preset, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"registry.example.com/base:v1"}, rendered.Spec.Template.Containers[0].Args)
+	require.True(t, service.Spec.Model.URI.IsEmpty())
+	require.True(t, rendered.Spec.Model.URI.IsEmpty())
 }

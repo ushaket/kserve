@@ -38,12 +38,13 @@ import (
 	"github.com/kserve/kserve/pkg/apis/serving/v1alpha2"
 )
 
-func TestLLMInferenceServiceConversion_PreservesAdditionalModelcars(t *testing.T) {
+func TestLLMInferenceServiceConversion_PreservesStorageURIs(t *testing.T) {
 	t.Parallel()
 
 	source := &v1alpha2.LLMInferenceService{
 		Spec: v1alpha2.LLMInferenceServiceSpec{
-			AdditionalModelcars: []v1alpha2.ModelcarSource{
+			StorageURIs: []v1alpha2.StorageURI{
+				{URI: "oci://registry.example.com/base:v1", MountPath: "/mnt/models"},
 				{URI: "oci://registry.example.com/draft:v1", MountPath: "/mnt/models-spec/draft"},
 			},
 		},
@@ -52,11 +53,11 @@ func TestLLMInferenceServiceConversion_PreservesAdditionalModelcars(t *testing.T
 	require.NoError(t, older.ConvertFrom(source))
 	var roundTrip v1alpha2.LLMInferenceService
 	require.NoError(t, older.ConvertTo(&roundTrip))
-	require.Equal(t, source.Spec.AdditionalModelcars, roundTrip.Spec.AdditionalModelcars)
+	require.Equal(t, source.Spec.StorageURIs, roundTrip.Spec.StorageURIs)
 
-	roundTrip.Spec.AdditionalModelcars[0].MountPath = "/mnt/other/draft"
-	require.Equal(t, "/mnt/models-spec/draft", older.Spec.AdditionalModelcars[0].MountPath)
-	require.Equal(t, "/mnt/models-spec/draft", source.Spec.AdditionalModelcars[0].MountPath)
+	roundTrip.Spec.StorageURIs[1].MountPath = "/mnt/other/draft"
+	require.Equal(t, "/mnt/models-spec/draft", older.Spec.StorageURIs[1].MountPath)
+	require.Equal(t, "/mnt/models-spec/draft", source.Spec.StorageURIs[1].MountPath)
 }
 
 func TestLLMInferenceServiceConversion_PreservesCriticality(t *testing.T) {

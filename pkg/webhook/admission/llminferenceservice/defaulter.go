@@ -172,7 +172,7 @@ func applyDefaults(
 func SetLocalModelLabel(llmSvc *v1alpha2.LLMInferenceService, models *v1alpha1.LocalModelCacheList, nsModels *v1alpha1.LocalModelNamespaceCacheList) {
 	isvcNodeGroup, isvcNodeGroupExists := llmSvc.Annotations[constants.NodeGroupAnnotationKey]
 
-	modelUri := llmSvc.Spec.Model.URI.String()
+	modelUri := llmSvc.Spec.ModelURI()
 	mode, _ := llmSvc.ModelExpressMode()
 	baseSelection := v1alpha1.LocalModelCacheSelection{
 		StorageURI:      modelUri,

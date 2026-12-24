@@ -452,7 +452,7 @@ func (l *LLMInferenceServiceValidator) validateModelExpress(llmSvc *LLMInference
 			loraURIs = append(loraURIs, a.URI.String())
 		}
 	}
-	return kservevalidation.ValidateModelExpress(llmSvc.GetAnnotations(), llmSvc.Spec.Model.URI.String(), loraURIs)
+	return kservevalidation.ValidateModelExpress(llmSvc.GetAnnotations(), v1alpha2.ResolveModelURI(llmSvc.Spec.Model.URI, llmSvc.Spec.StorageURIs), loraURIs)
 }
 
 // validateConfidential validates the confidential spec on the model with the same rules as v1alpha2.
@@ -465,7 +465,7 @@ func (l *LLMInferenceServiceValidator) validateConfidential(llmSvc *LLMInference
 	return kservevalidation.ValidateConfidentialSpec(
 		confidential.Enabled,
 		confidential.ResourceId,
-		llmSvc.Spec.Model.URI.String(),
+		v1alpha2.ResolveModelURI(llmSvc.Spec.Model.URI, llmSvc.Spec.StorageURIs),
 		field.NewPath("spec", "model"),
 	)
 }

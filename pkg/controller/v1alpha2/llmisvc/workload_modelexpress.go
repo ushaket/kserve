@@ -142,7 +142,7 @@ func modelExpressRevision(llmSvc *v1alpha2.LLMInferenceService) (string, error) 
 	data, err := json.Marshal(struct {
 		ModelURI string            `json:"modelURI"`
 		Engines  map[string]engine `json:"engines"`
-	}{ModelURI: llmSvc.Spec.Model.URI.String(), Engines: engines})
+	}{ModelURI: llmSvc.Spec.ModelURI(), Engines: engines})
 	if err != nil {
 		return "", fmt.Errorf("failed to encode the ModelExpress revision inputs: %w", err)
 	}
@@ -185,7 +185,7 @@ func (r *LLMISVCReconciler) reconcileModelExpress(ctx context.Context, llmSvc *v
 	for _, a := range config.ResolvedLoRAAdapters {
 		loraURIs = append(loraURIs, a.uri)
 	}
-	modelURI := llmSvc.Spec.Model.URI.String()
+	modelURI := llmSvc.Spec.ModelURI()
 	if err := kservevalidation.ValidateModelExpressSource(mode, modelURI, loraURIs); err != nil {
 		return fail("UnsupportedModelSource", err)
 	}
@@ -217,7 +217,7 @@ func (r *LLMISVCReconciler) reconcileModelExpress(ctx context.Context, llmSvc *v
 // validateNativeModelExpressWorkload checks the merged spec for what native
 // mode needs beyond the model source.
 func validateNativeModelExpressWorkload(llmSvc *v1alpha2.LLMInferenceService) error {
-	modelURI := llmSvc.Spec.Model.URI.String()
+	modelURI := llmSvc.Spec.ModelURI()
 	if strings.HasPrefix(modelURI, constants.S3URIPrefix) {
 		if si := llmSvc.Spec.StorageInitializer; si != nil && si.Enabled != nil && !*si.Enabled {
 			return errors.New("an s3:// model downloads its non-weight files with the storage initializer, which spec.storageInitializer.enabled disables")
@@ -264,9 +264,9 @@ func attachModelExpress(llmSvc *v1alpha2.LLMInferenceService, podSpec *corev1.Po
 	}
 
 	modelArgs := ""
-	if mx.native() && strings.HasPrefix(llmSvc.Spec.Model.URI.String(), constants.HfURIPrefix) {
+	if mx.native() && strings.HasPrefix(llmSvc.Spec.ModelURI(), constants.HfURIPrefix) {
 		var err error
-		if modelArgs, err = hfModelArgs(llmSvc.Spec.Model.URI.String()); err != nil {
+		if modelArgs, err = hfModelArgs(llmSvc.Spec.ModelURI()); err != nil {
 			return err
 		}
 	}
