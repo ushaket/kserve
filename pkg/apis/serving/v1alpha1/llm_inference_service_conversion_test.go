@@ -38,6 +38,27 @@ import (
 	"github.com/kserve/kserve/pkg/apis/serving/v1alpha2"
 )
 
+func TestLLMInferenceServiceConversion_PreservesAdditionalModelcars(t *testing.T) {
+	t.Parallel()
+
+	source := &v1alpha2.LLMInferenceService{
+		Spec: v1alpha2.LLMInferenceServiceSpec{
+			AdditionalModelcars: []v1alpha2.ModelcarSource{
+				{URI: "oci://registry.example.com/draft:v1", MountPath: "/mnt/models-spec/draft"},
+			},
+		},
+	}
+	var older LLMInferenceService
+	require.NoError(t, older.ConvertFrom(source))
+	var roundTrip v1alpha2.LLMInferenceService
+	require.NoError(t, older.ConvertTo(&roundTrip))
+	require.Equal(t, source.Spec.AdditionalModelcars, roundTrip.Spec.AdditionalModelcars)
+
+	roundTrip.Spec.AdditionalModelcars[0].MountPath = "/mnt/other/draft"
+	require.Equal(t, "/mnt/models-spec/draft", older.Spec.AdditionalModelcars[0].MountPath)
+	require.Equal(t, "/mnt/models-spec/draft", source.Spec.AdditionalModelcars[0].MountPath)
+}
+
 func TestLLMInferenceServiceConversion_PreservesCriticality(t *testing.T) {
 	criticality := Critical
 	modelName := "test-model"

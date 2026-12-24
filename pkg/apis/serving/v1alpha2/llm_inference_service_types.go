@@ -106,6 +106,14 @@ type LLMInferenceServiceSpec struct {
 	// +optional
 	StorageInitializer *StorageInitializerSpec `json:"storageInitializer,omitempty"`
 
+	// AdditionalModelcars exposes extra OCI model images to every inference workload.
+	// Each ModelCar is available at its mount path before the inference container starts.
+	// Requires OCI ModelCar mode and enabled storage initialization.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=9
+	AdditionalModelcars []ModelcarSource `json:"additionalModelcars,omitempty"`
+
 	// WorkloadSpec configurations for the primary inference deployment.
 	// In a standard setup, this defines the main model server deployment.
 	// In a disaggregated setup (when 'prefill' is specified), this configures the 'decode' workload.
@@ -320,6 +328,18 @@ type ConfidentialSpec struct {
 	// in the format kbs:///<repo>/<type>/<tag>.
 	// +optional
 	ResourceId *string `json:"resourceId,omitempty"`
+}
+
+// ModelcarSource identifies an OCI model image and where its weights are exposed.
+type ModelcarSource struct {
+	// URI is the oci:// reference to a ModelCar image with weights under /models.
+	// +kubebuilder:validation:Pattern=`^oci://[^[:space:]]+$`
+	URI string `json:"uri"`
+
+	// MountPath is the absolute path to the weights in the inference container.
+	// The parent directory must be distinct from the other ModelCar mount parents.
+	// +kubebuilder:validation:Pattern=`^/`
+	MountPath string `json:"mountPath"`
 }
 
 // LLMModelSpec defines the model source and its characteristics.

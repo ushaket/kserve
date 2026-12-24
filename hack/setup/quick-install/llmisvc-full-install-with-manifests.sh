@@ -9371,6 +9371,22 @@ spec:
             type: object
           spec:
             properties:
+              additionalModelcars:
+                items:
+                  properties:
+                    mountPath:
+                      pattern: ^/
+                      type: string
+                    uri:
+                      pattern: ^oci://[^[:space:]]+$
+                      type: string
+                  required:
+                  - mountPath
+                  - uri
+                  type: object
+                maxItems: 9
+                type: array
+                x-kubernetes-list-type: atomic
               annotations:
                 additionalProperties:
                   type: string
@@ -35142,6 +35158,22 @@ spec:
             type: object
           spec:
             properties:
+              additionalModelcars:
+                items:
+                  properties:
+                    mountPath:
+                      pattern: ^/
+                      type: string
+                    uri:
+                      pattern: ^oci://[^[:space:]]+$
+                      type: string
+                  required:
+                  - mountPath
+                  - uri
+                  type: object
+                maxItems: 9
+                type: array
+                x-kubernetes-list-type: atomic
               annotations:
                 additionalProperties:
                   type: string
@@ -60991,6 +61023,22 @@ spec:
             type: object
           spec:
             properties:
+              additionalModelcars:
+                items:
+                  properties:
+                    mountPath:
+                      pattern: ^/
+                      type: string
+                    uri:
+                      pattern: ^oci://[^[:space:]]+$
+                      type: string
+                  required:
+                  - mountPath
+                  - uri
+                  type: object
+                maxItems: 9
+                type: array
+                x-kubernetes-list-type: atomic
               annotations:
                 additionalProperties:
                   type: string
@@ -87645,6 +87693,22 @@ spec:
             type: object
           spec:
             properties:
+              additionalModelcars:
+                items:
+                  properties:
+                    mountPath:
+                      pattern: ^/
+                      type: string
+                    uri:
+                      pattern: ^oci://[^[:space:]]+$
+                      type: string
+                  required:
+                  - mountPath
+                  - uri
+                  type: object
+                maxItems: 9
+                type: array
+                x-kubernetes-list-type: atomic
               annotations:
                 additionalProperties:
                   type: string

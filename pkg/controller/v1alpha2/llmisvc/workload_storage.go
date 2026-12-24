@@ -88,7 +88,14 @@ func extractAndStripStorageInitializer(podSpec *corev1.PodSpec) *corev1.Containe
 //
 //	An error if the configuration fails, otherwise nil.
 func (r *LLMISVCReconciler) attachModelArtifacts(ctx context.Context, serviceAccount *corev1.ServiceAccount, llmSvc *v1alpha2.LLMInferenceService, curr corev1.PodSpec, podSpec *corev1.PodSpec, config *Config, containerName string, modelPath string, attachLoRA bool) error {
+	var additionalModelcars []v1alpha2.ModelcarSource
+	if containerName == mainContainerName {
+		additionalModelcars = llmSvc.Spec.AdditionalModelcars
+	}
 	if handled, err := r.attachPlatformModelArtifacts(ctx, serviceAccount, llmSvc, podSpec, config); handled {
+		if err == nil && len(additionalModelcars) > 0 {
+			return errors.New("additional ModelCars cannot be used with platform-managed model storage")
+		}
 		return err
 	}
 	modelUri := llmSvc.Spec.Model.URI.String()
@@ -103,7 +110,9 @@ func (r *LLMISVCReconciler) attachModelArtifacts(ctx context.Context, serviceAcc
 		llmSvc.Spec.StorageInitializer.Enabled != nil &&
 		!*llmSvc.Spec.StorageInitializer.Enabled
 	if storageInitializerDisabled {
-		// Skip storage-initializer when explicitly disabled
+		if len(additionalModelcars) > 0 {
+			return errors.New("additional ModelCars require storage initialization")
+		}
 		return nil
 	}
 
@@ -230,6 +239,69 @@ func (r *LLMISVCReconciler) attachModelArtifacts(ctx context.Context, serviceAcc
 		}
 	}
 
+	return attachAdditionalModelcars(additionalModelcars, podSpec, config.StorageConfig, containerName, modelPath)
+}
+
+func attachAdditionalModelcars(modelcars []v1alpha2.ModelcarSource, podSpec *corev1.PodSpec, storageConfig *kserveTypes.StorageInitializerConfig, containerName, modelPath string) error {
+	if len(modelcars) == 0 {
+		return nil
+	}
+	if kserveTypes.ResolveOciModelMode(storageConfig) != kserveTypes.OciModelModeModelcar {
+		return errors.New("additional ModelCars require OCI ModelCar mode")
+	}
+	if len(modelcars) >= utils.MaxOCISourcesPerPod {
+		return fmt.Errorf("at most %d additional ModelCars are supported", utils.MaxOCISourcesPerPod-1)
+	}
+
+	mountPaths := make([]string, 1, len(modelcars)+1)
+	mountPaths[0] = modelPath
+	for _, modelcar := range modelcars {
+		image, isOCI := strings.CutPrefix(modelcar.URI, constants.OciURIPrefix)
+		if !isOCI || image == "" || strings.ContainsAny(image, " \t\r\n") {
+			return fmt.Errorf("invalid additional ModelCar URI %q: expected oci:// followed by an image reference", modelcar.URI)
+		}
+		mount := modelcar.MountPath
+		parent := filepath.Dir(mount)
+		if !filepath.IsAbs(mount) || filepath.Clean(mount) != mount || parent == "/" {
+			return fmt.Errorf("additional ModelCar mount path %q must be a clean absolute path below a non-root parent", mount)
+		}
+		if parent == "/models" || strings.HasPrefix(parent, "/models/") {
+			return fmt.Errorf("additional ModelCar mount parent %q shadows the ModelCar image weights at /models", parent)
+		}
+		mountPaths = append(mountPaths, mount)
+	}
+	if err := utils.ValidateOCIMountPaths(mountPaths, kserveTypes.OciModelModeModelcar); err != nil {
+		return err
+	}
+
+	target := utils.GetContainerWithName(podSpec, containerName)
+	if target == nil {
+		return fmt.Errorf("container %q not found", containerName)
+	}
+	for index, modelcar := range modelcars {
+		parent := filepath.Dir(modelcar.MountPath)
+		for _, weightsPath := range mountPaths {
+			if parent == weightsPath || strings.HasPrefix(parent, weightsPath+"/") {
+				return fmt.Errorf("additional ModelCar mount parent %q overlaps model weights at %q", parent, weightsPath)
+			}
+		}
+		for _, mount := range target.VolumeMounts {
+			if mount.MountPath == parent {
+				return fmt.Errorf("additional ModelCar mount parent %q is already used by volume %q", parent, mount.Name)
+			}
+		}
+		_, _, volumeName := utils.ModelcarNames(index + 1)
+		for _, volume := range podSpec.Volumes {
+			if volume.Name == volumeName {
+				return fmt.Errorf("additional ModelCar volume name %q is already in use", volumeName)
+			}
+		}
+	}
+	for index, modelcar := range modelcars {
+		if err := utils.ConfigureModelcarBeforeMain(modelcar.URI, podSpec, containerName, modelcar.MountPath, storageConfig, index+1); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

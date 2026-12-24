@@ -29,6 +29,7 @@ import (
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	igwapi "github.com/kserve/kserve/pkg/apis/gie/v1alpha2pool"
+	"github.com/kserve/kserve/pkg/apis/serving/v1alpha2"
 )
 
 // Criticality defines how important it is to serve the model compared to other models.
@@ -107,6 +108,14 @@ type LLMInferenceServiceSpec struct {
 	// StorageInitializer configuration for model artifact fetching.
 	// +optional
 	StorageInitializer *StorageInitializerSpec `json:"storageInitializer,omitempty"`
+
+	// AdditionalModelcars exposes extra OCI model images to every inference workload.
+	// Each ModelCar is available at its mount path before the inference container starts.
+	// Requires OCI ModelCar mode and enabled storage initialization.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=9
+	AdditionalModelcars []v1alpha2.ModelcarSource `json:"additionalModelcars,omitempty"`
 
 	// WorkloadSpec configurations for the primary inference deployment.
 	// In a standard setup, this defines the main model server deployment.
